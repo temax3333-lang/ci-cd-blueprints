@@ -1,0 +1,13 @@
+include:
+  - project: devops/ci-templates        # TBC: path of the ci-templates project in your Git server
+    ref: v1.0.0
+    file: java-service.gitlab-ci.yml
+
+variables:
+  SERVICE_NAME: ussd-gateway
+  K8S_NAMESPACE: ussd
+  TIER: "1"
+  BUILD_TOOL: maven                      # TBC: maven or gradle
+  BUILD_IMAGE: registry.example.com/mirror/maven:3.9-eclipse-temurin-21   # TBC: match the service's Java version
+  UAT_HEALTH_URL: http://uat.example.local:8082/health              # TBC: UAT endpoint
+  PROD_HEALTH_URL: http://10.0.0.1:8082/health                    # from the Operations Manual

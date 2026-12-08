@@ -1,0 +1,28 @@
+{
+  "harbor": {
+    "url": "https://reg.act.com.et",
+    "username": "sre-devops",
+    "password": "YOUR_PASSWORD"
+  },
+  "paths": {
+    "backup_dir": "/home/user/harbor-webhook/backups",
+    "state_file": "/home/user/harbor-webhook/failed-tags.json",
+    "pause_file": "/home/user/harbor-webhook/paused-services.json",
+    "log_file": "/var/log/harbor-polling-cd.log",
+    "script_dir": "/home/user/harbor-webhook"
+  },
+  "settings": {
+    "poll_interval": 60,
+    "health_check_timeout": 300,
+    "tag_pattern": "^v?\\d+\\.\\d+\\.\\d+(-[a-zA-Z0-9._-]+)?$"
+  },
+  "deployments": {
+    "acme/acme-internet-banking": {
+      "namespace": "internet-banking",
+      "deployment": "acme-internet-banking",
+      "container": "static-web-app",
+      "paused": false,
+      "requires_configmap": false
+    }
+  }
+}

@@ -1,0 +1,102 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Perfect! I've created a complete reusable blueprint for any bank. Here's what you now have:
+
+## 📁 Blueprint Structure
+
+```
+/home/work/Documents/acme/harbor-polling-cd-blueprint/
+├── scripts/
+│   ├── harbor-polling-cd.py      # Main script (reads from config.json)
+│   ├── install.sh                # Generic installer for any bank
+│   └── validate-config.sh        # Configuration validator
+├── templates/
+│   ├── config.template.json      # Config template
+│   └── harbor-polling-cd.service # Systemd service template
+├── docs/
+│   └── (empty - for future docs)
+└── README.md                     # Complete documentation
+```
+
+## 🎯 Key Features
+
+### 1. **Config-Driven** (`config.json`)
+- Harbor URL, credentials, paths all externalized
+- Each bank can have different settings
+- No hardcoded values
+
+### 2. **Generic Installer** ([install.sh](cci:7://file:///home/work/Documents/acme/harbor-polling-cd-blueprint/scripts/install.sh:0:0-0:0))
+```bash
+./scripts/install.sh \
+  --bank acme \
+  --harbor-url https://harbor.example.com \
+  --username admin \
+  --password secret
+```
+
+### 3. **Validation** ([validate-config.sh](cci:7://file:///home/work/Documents/acme/harbor-polling-cd-blueprint/scripts/validate-config.sh:0:0-0:0))
+- Checks JSON syntax
+- Validates required sections
+- Tests Harbor connectivity
+- Tests Kubernetes connectivity
+- Validates deployments
+
+### 4. **All Original Features Preserved**
+- ✅ Automatic deployment
+- ✅ Health checks
+- ✅ Auto-rollback
+- ✅ Failed tag tracking
+- ✅ Per-service pause/resume
+- ✅ Semantic versioning
+- ✅ Tag filtering
+- ✅ Backup functionality
+
+## 🚀 How to Use for Acme
+
+1. **Copy blueprint to Acme server**
+2. **Run installer:**
+   ```bash
+   ./scripts/install.sh --bank acme --harbor-url <url> --username <user> --password <pass>
+   ```
+3. **Edit config.json** to add Acme's deployments
+4. **Validate:** `./scripts/validate-config.sh config.json`
+5. **Start:** `sudo systemctl start harbor-polling-cd`
+
+## 📋 What You Need for Acme
+
+- Harbor URL
+- Harbor credentials
+- List of deployments (namespace, deployment name, container name, Harbor repo)
+- Server with kubectl access
+
+**The blueprint is ready to use for any bank!** 🎉

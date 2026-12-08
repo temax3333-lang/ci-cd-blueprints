@@ -1,0 +1,14 @@
+[Unit]
+Description=Harbor Polling CD Service
+After=network.target
+
+[Service]
+Type=simple
+User=root
+Environment=KUBECONFIG=/root/.kube/config
+ExecStart=/usr/bin/python3 /home/user/harbor-webhook/harbor-polling-cd.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

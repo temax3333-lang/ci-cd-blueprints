@@ -1,0 +1,176 @@
+# Shared pipeline for ACME Java services. Include it from each service repo.
+#
+#   merge request / main : secrets scan, build + test, dependency scan, image, image scan
+#   main                 : deploy to UAT (commit tag to manifests repo), smoke test
+#   tag vX.Y.Z           : re-tag the tested image (no rebuild), manual prod deploy, verify, manual rollback
+#
+# Required per service: SERVICE_NAME, K8S_NAMESPACE, BUILD_IMAGE, UAT_HEALTH_URL, PROD_HEALTH_URL
+# Optional per service:  TIER (default 3), BUILD_TOOL (maven|gradle), IMAGE_PATH
+
+stages: [validate, build, scan, package, uat, promote, prod]
+
+variables:
+  REGISTRY: registry.example.com
+  CI_TOOLS_IMAGE: registry.example.com/acme/ci-tools:1.0.0
+  # Tool images: mirror the upstream images into registry.example.com and pin the versions you approve.
+  GITLEAKS_IMAGE: registry.example.com/mirror/gitleaks:8.18.4
+  TRIVY_IMAGE: registry.example.com/mirror/trivy:0.57.1
+  KANIKO_IMAGE: registry.example.com/mirror/kaniko-executor:v1.23.2-debug
+  BUILD_TOOL: maven
+  TIER: "3"
+  IMAGE_PATH: acme/$SERVICE_NAME
+  IMAGE: $REGISTRY/$IMAGE_PATH
+
+.on_mr_or_main:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+.on_main:
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ---------------------------------------------------------------- validate
+secrets-scan:
+  stage: validate
+  image: { name: $GITLEAKS_IMAGE, entrypoint: [""] }
+  script:
+    - gitleaks detect --source . --redact --no-banner --exit-code 1
+  rules: !reference [.on_mr_or_main, rules]
+
+# ------------------------------------------------------------------- build
+build-test:
+  stage: build
+  image: $BUILD_IMAGE
+  script:
+    - |
+      if [ "$BUILD_TOOL" = "maven" ]; then
+        mvn -B -ntp verify
+      elif [ "$BUILD_TOOL" = "gradle" ]; then
+        ./gradlew --no-daemon build
+      else
+        echo "BUILD_TOOL must be maven or gradle" >&2; exit 1
+      fi
+    - JAR=$(ls target/*.jar build/libs/*.jar 2>/dev/null | grep -v -E 'plain|original|sources|javadoc' | head -1)
+    - '[ -n "$JAR" ] || { echo "no application jar found" >&2; exit 1; }'
+    - cp "$JAR" app.jar
+  artifacts:
+    paths: [app.jar]
+    expire_in: 1 day
+    reports:
+      junit: ["target/surefire-reports/TEST-*.xml", "build/test-results/test/TEST-*.xml"]
+  rules: !reference [.on_mr_or_main, rules]
+
+# -------------------------------------------------------------------- scan
+dependency-scan:
+  stage: scan
+  image: { name: $TRIVY_IMAGE, entrypoint: [""] }
+  script:
+    - trivy fs --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 .
+  rules: !reference [.on_mr_or_main, rules]
+
+# ----------------------------------------------------------------- package
+package:
+  stage: package
+  image: { name: $KANIKO_IMAGE, entrypoint: [""] }
+  needs: [build-test, secrets-scan, dependency-scan]
+  script:
+    - mkdir -p /kaniko/.docker
+    - |
+      AUTH=$(printf '%s:%s' "$REGISTRY_USER" "$REGISTRY_PASSWORD" | base64 | tr -d '\n')
+      printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$AUTH" > /kaniko/.docker/config.json
+    - |
+      /kaniko/executor \
+        --context "$CI_PROJECT_DIR" --dockerfile "$CI_PROJECT_DIR/Dockerfile" \
+        --destination "$IMAGE:$CI_COMMIT_SHORT_SHA" \
+        --label org.opencontainers.image.revision="$CI_COMMIT_SHA" \
+        --label org.opencontainers.image.source="$CI_PROJECT_URL" \
+        ${REGISTRY_CA_CERT:+--registry-certificate $REGISTRY=$REGISTRY_CA_CERT}
+  rules: !reference [.on_mr_or_main, rules]
+
+image-scan:
+  stage: package
+  image: { name: $TRIVY_IMAGE, entrypoint: [""] }
+  needs: [package]
+  variables:
+    TRIVY_USERNAME: $REGISTRY_USER
+    TRIVY_PASSWORD: $REGISTRY_PASSWORD
+  script:
+    - trivy image --severity CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE:$CI_COMMIT_SHORT_SHA"
+  rules: !reference [.on_mr_or_main, rules]
+
+# --------------------------------------------------------------------- UAT
+deploy-uat:
+  stage: uat
+  image: $CI_TOOLS_IMAGE
+  needs: [image-scan]
+  environment: { name: uat }
+  resource_group: uat-$SERVICE_NAME
+  script:
+    - /opt/ci/scripts/update-manifest.sh uat "$K8S_NAMESPACE" "$SERVICE_NAME" "$IMAGE" "$CI_COMMIT_SHORT_SHA"
+    - /opt/ci/scripts/wait-argocd.sh uat "$K8S_NAMESPACE" "$SERVICE_NAME"
+  rules: !reference [.on_main, rules]
+
+smoke-uat:
+  stage: uat
+  image: $CI_TOOLS_IMAGE
+  needs: [deploy-uat]
+  script:
+    - /opt/ci/scripts/smoke-test.sh "$UAT_HEALTH_URL"
+  rules: !reference [.on_main, rules]
+
+# ----------------------------------------------- release (tag vX.Y.Z only)
+promote-image:
+  stage: promote
+  image: $CI_TOOLS_IMAGE
+  script:
+    - printf '%s' "$REGISTRY_PASSWORD" | crane auth login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+    - crane digest "$IMAGE:$CI_COMMIT_SHORT_SHA" > /dev/null || { echo "No image for this commit. Merge to main and pass UAT first." >&2; exit 1; }
+    - crane tag "$IMAGE:$CI_COMMIT_SHORT_SHA" "$CI_COMMIT_TAG"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+
+deploy-prod:
+  stage: prod
+  image: $CI_TOOLS_IMAGE
+  needs: [promote-image]
+  environment: { name: production }
+  resource_group: prod-$SERVICE_NAME
+  script:
+    - /opt/ci/scripts/check-window.sh "$TIER"
+    - /opt/ci/scripts/update-manifest.sh prod "$K8S_NAMESPACE" "$SERVICE_NAME" "$IMAGE" "$CI_COMMIT_TAG"
+    - /opt/ci/scripts/wait-argocd.sh prod "$K8S_NAMESPACE" "$SERVICE_NAME"
+  artifacts:
+    paths: [previous_tag.txt]
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+      when: manual
+      allow_failure: false
+
+verify-prod:
+  stage: prod
+  image: $CI_TOOLS_IMAGE
+  needs: [deploy-prod]
+  variables:
+    WATCH_SECONDS: "600"
+  script:
+    - /opt/ci/scripts/smoke-test.sh "$PROD_HEALTH_URL"
+    - echo "Keep watching Grafana and OpenSearch for the rest of the 30 minutes."
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+
+rollback-prod:
+  stage: prod
+  image: $CI_TOOLS_IMAGE
+  needs: [deploy-prod]
+  resource_group: prod-$SERVICE_NAME
+  script:
+    - PREV=$(cat previous_tag.txt 2>/dev/null || true)
+    - '[ -n "$PREV" ] || { echo "No previous tag recorded (the deploy changed nothing). Roll back by hand." >&2; exit 1; }'
+    - /opt/ci/scripts/update-manifest.sh prod "$K8S_NAMESPACE" "$SERVICE_NAME" "$IMAGE" "$PREV"
+    - /opt/ci/scripts/wait-argocd.sh prod "$K8S_NAMESPACE" "$SERVICE_NAME"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+      when: manual
+      allow_failure: true

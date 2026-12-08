@@ -1,0 +1,31 @@
+# Production project: sync windows enforce the maintenance window even if a pipeline misbehaves.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: acme-prod
+  namespace: argocd
+spec:
+  description: ACME production
+  sourceRepos:
+    - git@git.acme.local:devops/k8s-manifests.git     # TBC: your Git host
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "*"
+  clusterResourceWhitelist: []                          # no cluster-wide resources from Git
+  syncWindows:
+    # Tier 1: sync only 02:00-04:00. manualSync lets an engineer sync or roll back by hand when needed.
+    - kind: allow
+      schedule: "0 2 * * *"
+      duration: 2h
+      timeZone: Africa/Addis_Ababa
+      manualSync: true
+      applications:
+        - prod-transferhub-thub
+        - prod-backoffice-customer-service
+        - prod-inquiry-internal-name-lookup
+    # Example blackout (month-end). Adjust or add salary days and holiday eves:
+    # - kind: deny
+    #   schedule: "0 0 30 * *"
+    #   duration: 48h
+    #   timeZone: Africa/Addis_Ababa
+    #   applications: ["*"]

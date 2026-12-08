@@ -1,0 +1,29 @@
+# One Argo CD Application per apps/<namespace>/<service>/overlays/uat folder.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: acme-uat
+  namespace: argocd
+spec:
+  generators:
+    - git:
+        repoURL: git@git.acme.local:devops/k8s-manifests.git   # TBC: your Git host
+        revision: main
+        directories:
+          - path: apps/*/*/overlays/uat
+  template:
+    metadata:
+      name: 'uat-{{path[1]}}-{{path[2]}}'
+    spec:
+      project: default
+      source:
+        repoURL: git@git.acme.local:devops/k8s-manifests.git   # TBC
+        targetRevision: main
+        path: '{{path}}'
+      destination:
+        server: https://kubernetes.default.svc                # Argo CD runs inside the target cluster
+        namespace: '{{path[1]}}'
+      syncPolicy:
+        automated:
+          prune: false        # keep false until the manifests match the live cluster exactly
+          selfHeal: false

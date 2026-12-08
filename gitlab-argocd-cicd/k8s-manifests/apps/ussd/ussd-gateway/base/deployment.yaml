@@ -1,0 +1,43 @@
+# SKELETON from the Operations Manual. Before use, replace with the real manifest:
+#   kubectl get deploy ussd-gateway -n ussd -o yaml   (strip status and generated fields)
+# TBC items must be copied from the live deployment, not guessed.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ussd-gateway
+spec:
+  replicas: 2   # TBC: confirm the service is safe to run as two copies (USSD session state)
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 100%
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: ussd-gateway
+  template:
+    metadata:
+      labels:
+        app: ussd-gateway
+    spec:
+      imagePullSecrets:
+        - name: reg-pull-secret
+      containers:
+        - name: ussd-gateway
+          image: registry.example.com/acme/ussd-gateway:2.5.1
+          ports:
+            - containerPort: 8082
+          envFrom:                      # TBC: check how the live pod consumes these
+            - configMapRef:
+                name: ussd-gateway-config
+            - secretRef:
+                name: ussd-gateway-secret
+          readinessProbe:
+            httpGet: { path: /health, port: 8082 }
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health, port: 8082 }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          # TBC: resources, volumes and extra env from the live deployment

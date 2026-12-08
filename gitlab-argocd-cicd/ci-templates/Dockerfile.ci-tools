@@ -1,0 +1,15 @@
+# Tools image used by the deploy jobs. Build where you have internet access,
+# then push it to registry.example.com/acme/ci-tools:<version>. Pin and verify the versions below.
+# Add your bank's root CA here if registry.example.com uses an internal CA, for example:
+#   COPY acme-root-ca.crt /usr/local/share/ca-certificates/ && RUN update-ca-certificates
+FROM alpine:3.20
+ARG KUSTOMIZE_VERSION=5.4.3
+ARG CRANE_VERSION=0.20.2
+ARG ARGOCD_VERSION=2.12.3
+RUN apk add --no-cache git openssh-client curl ca-certificates tzdata jq tar \
+ && curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" | tar -xz -C /usr/local/bin kustomize \
+ && curl -fsSL "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz" | tar -xz -C /usr/local/bin crane \
+ && curl -fsSL -o /usr/local/bin/argocd "https://github.com/argoproj/argo-cd/releases/download/v${ARGOCD_VERSION}/argocd-linux-amd64" \
+ && chmod +x /usr/local/bin/argocd
+COPY scripts/ /opt/ci/scripts/
+RUN chmod +x /opt/ci/scripts/*.sh
